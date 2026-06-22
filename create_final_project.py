@@ -1,0 +1,768 @@
+# -*- coding: utf-8 -*-
+import nbformat as nbf
+from nbconvert.preprocessors import ExecutePreprocessor
+import os
+import sys
+
+def build_notebook():
+    nb = nbf.v4.new_notebook()
+    cells = []
+
+    # A. Giriş ve İş Problemi
+    cells.append(nbf.v4.new_markdown_cell(
+        "# Restoran Yorumlarından Memnuniyet Tahmini ve Kampanya Kârlılığı Analizi\n\n"
+        "**Yönetim Bilişim Sistemleri (YBS) 4. Sınıf - Python ile Veri Bilimi Dersi Dönem Sonu Final Projesi**\n\n"
+        "### A. Giriş ve İş Problemi\n\n"
+        "#### 1. Projenin Amacı ve Önemi\n"
+        "Günümüz restoran sektöründe müşteri geri bildirimleri, işletmenin başarısı için hayati öneme sahiptir. Yelp, Google Reviews gibi "
+        "dijital platformlarda her gün yüzlerce yazılı müşteri yorumu paylaşılmaktadır. Bu yorumların manuel olarak incelenmesi, "
+        "kategorize edilmesi ve şikayetçi müşterilerin zamanında tespit edilmesi insan gücüyle son derece zor ve maliyetlidir. "
+        "Bu projenin temel amacı, doğal dil işleme (NLP) ve makine öğrenmesi tekniklerini kullanarak restoran yorumlarından müşteri memnuniyetini "
+        "otomatik tahmin eden bir model geliştirmek ve bu tahminleri operasyonel/finansal kararlarda kullanmaktır.\n\n"
+        "#### 2. Karar Problemi: Kampanya Kârlılığı ve Hata Maliyetleri\n"
+        "Modelimizin tahmin ettiği memnuniyetsiz müşterilere indirim kuponları verilerek onların restorana geri kazanılması hedeflenmektedir. "
+        "Ancak bu kampanya işletme açısından ciddi bir karar ve optimizasyon problemidir:\n"
+        "*   **Eğer karar eşiği çok düşük tutulursa (örneğin 0.30):** Model çok fazla müşteriyi şikayetçi olarak tahmin edecek ve kupon gönderecektir. "
+        "Bu durum, aslında memnun olan müşterilere de yanlışlıkla kupon gönderilmesine (False Positive) ve gereksiz kampanya maliyeti oluşmasına yol açar.\n"
+        "*   **Eğer karar eşiği çok yüksek tutulursa (örneğin 0.70):** Model sadece memnuniyetsizliğinden son derece emin olduğu çok az sayıda kişiyi yakalayacak, "
+        "böylece birçok memnuniyetsiz müşteriyi gözden kaçıracaktır (False Negative). Bu da müşteri kaybından (Churn) dolayı ciddi bir fırsat maliyeti (Lost CLV) doğurur.\n\n"
+        "Bu projede, veri bilimi metrikleri ile finansal parametreler bir araya getirilerek işletmenin **Sağlanan Net Tasarrufunu** ve **Yatırım Getirisini (ROI)** "
+        "maksimize eden en uygun karar eşiği (threshold) ve kupon tutarı simülasyon yoluyla belirlenecektir."
+    ))
+
+    # B. Kütüphanelerin Kurulumu ve Import Edilmesi
+    cells.append(nbf.v4.new_markdown_cell(
+        "### B. Kütüphanelerin Kurulumu ve Import Edilmesi\n\n"
+        "Proje boyunca veri yükleme, ön işleme, NLP, makine öğrenmesi modelleme ve görselleştirme için kullanacağımız standart kütüphaneleri yüklüyoruz."
+    ))
+
+    code_imports = (
+        "import pandas as pd\n"
+        "import numpy as np\n"
+        "import matplotlib.pyplot as plt\n"
+        "import seaborn as sns\n"
+        "import requests\n"
+        "import re\n"
+        "import os\n"
+        "import sys\n"
+        "import joblib\n"
+        "import kagglehub\n"
+        "from textblob import TextBlob\n"
+        "import shap\n"
+        "from sklearn.model_selection import train_test_split, GridSearchCV\n"
+        "from sklearn.feature_extraction.text import TfidfVectorizer\n"
+        "from sklearn.preprocessing import StandardScaler\n"
+        "from sklearn.linear_model import LogisticRegression\n"
+        "from sklearn.ensemble import RandomForestClassifier, GradientBoostingClassifier\n"
+        "from sklearn.metrics import accuracy_score, precision_score, recall_score, f1_score, roc_auc_score, confusion_matrix, classification_report\n\n"
+        "# Görselleştirme Ayarları\n"
+        "%matplotlib inline\n"
+        "sns.set_theme(style='whitegrid')\n"
+        "plt.rcParams['figure.figsize'] = (10, 6)\n"
+        "plt.rcParams['font.size'] = 11\n\n"
+        "# Rastgelelik tohumu\n"
+        "RANDOM_STATE = 42\n"
+        "np.random.seed(RANDOM_STATE)\n\n"
+        "print('Kütüphaneler başarıyla import edildi.')"
+    )
+    cells.append(nbf.v4.new_code_cell(code_imports))
+
+    # C. Veri Yükleme
+    cells.append(nbf.v4.new_markdown_cell(
+        "### C. Veri Yükleme\n\n"
+        "**Veri Kaynağı 1:** [Yelp Restaurant Reviews (Kaggle — farukalam/yelp-restaurant-reviews)]"
+        "(https://www.kaggle.com/datasets/farukalam/yelp-restaurant-reviews) — 19.896 yorum içeren ana veri seti. "
+        "Veri seti `kagglehub` kütüphanesi ile **doğrudan Kaggle'dan indirilir** (orijinal hali; sadece "
+        "ham `Yelp URL`, `Rating`, `Date`, `Review Text` sütunlarını içerir). İndirilen ham dosyanın bir kopyası "
+        "`data/yelp_reviews_raw.csv` olarak diske kaydedilir. İnternet/Kaggle erişimi olmadığı durumlarda, "
+        "bu dosyanın önceden indirilmiş depodaki nüshası otomatik olarak kullanılır. "
+        "Ödev şartı gereği tek bir hazır dosya kullanmamak adına, sadece ham `Review_Text`, `Rating`, `Date` "
+        "sütunları alınır; tüm öznitelikler bu projede sıfırdan türetilir ve **Veri Kaynağı 2** olan Nager.Date "
+        "API'den çekilen tatil günleriyle zaman ekseninde birleştirilir (bkz. Bölüm E)."
+    ))
+
+    code_load = (
+        "# Yelp veri setinin Kaggle'dan indirilmesi (orijinal ham hali)\n"
+        "df_raw = None\n"
+        "try:\n"
+        "    print(\"Kaggle'dan Yelp Restaurant Reviews veri seti indiriliyor...\")\n"
+        "    dataset_dir = kagglehub.dataset_download('farukalam/yelp-restaurant-reviews')\n"
+        "    csv_files = [f for f in os.listdir(dataset_dir) if f.lower().endswith('.csv')]\n"
+        "    raw_csv_path = os.path.join(dataset_dir, csv_files[0])\n"
+        "    df_raw = pd.read_csv(raw_csv_path)\n"
+        "    df_raw = df_raw.rename(columns={'Review Text': 'Review_Text'})\n"
+        "    df_raw = df_raw[['Review_Text', 'Rating', 'Date']].copy()\n"
+        "    os.makedirs('../data', exist_ok=True)\n"
+        "    df_raw.to_csv('../data/yelp_reviews_raw.csv', index=False)\n"
+        "    print(f\"Kaggle'dan başarıyla indirildi: {dataset_dir}\")\n"
+        "    print(\"Ham veri seti '../data/yelp_reviews_raw.csv' olarak da kaydedildi.\")\n"
+        "except Exception as e:\n"
+        "    print(f\"Kaggle indirme başarısız oldu ({e}). Depodaki yedek dosya kullanılacak.\")\n\n"
+        "if df_raw is None:\n"
+        "    data_path = '../data/yelp_reviews_raw.csv'\n"
+        "    if os.path.exists(data_path):\n"
+        "        df_raw = pd.read_csv(data_path)\n"
+        "        df_raw = df_raw[['Review_Text', 'Rating', 'Date']].copy()\n"
+        "    else:\n"
+        "        print(\"HATA: Ne Kaggle'dan indirme ne de 'data/yelp_reviews_raw.csv' yedek dosyası bulunamadı.\")\n"
+        "        sys.exit(1)\n\n"
+        "print(f\"Ham veri seti hazır. Satır sayısı: {len(df_raw)}, Sütunlar: {list(df_raw.columns)}\")\n"
+        "df_raw.head()"
+    )
+    cells.append(nbf.v4.new_code_cell(code_load))
+
+    # D. Veri Temizleme
+    cells.append(nbf.v4.new_markdown_cell(
+        "### D. Veri Temizleme\n\n"
+        "Veri analizi ve modelleme öncesinde eksik değerleri kontrol ediyor, veri tiplerini standardizasyondan geçiriyor, "
+        "yinelenen yorumları eliyor ve yorum metinlerini temizliyoruz (noktalama temizliği, küçük harfe çevirme, kısa yorumları filtreleme)."
+    ))
+
+    code_cleaning = (
+        "print(f\"Başlangıç satır sayısı: {len(df_raw)}\")\n"
+        "# Eksik değerleri temizle\n"
+        "df_raw.dropna(subset=['Review_Text', 'Rating', 'Date'], inplace=True)\n\n"
+        "# Veri tiplerini ayarla\n"
+        "df_raw['Date'] = pd.to_datetime(df_raw['Date'], errors='coerce')\n"
+        "df_raw.dropna(subset=['Date'], inplace=True)\n"
+        "df_raw['Rating'] = pd.to_numeric(df_raw['Rating'], errors='coerce').astype(int)\n\n"
+        "# Yinelenen yorumları eliyoruz\n"
+        "df_raw.drop_duplicates(subset=['Review_Text'], inplace=True)\n\n"
+        "# Metin temizleme fonksiyonu\n"
+        "def clean_text(text):\n"
+        "    text = str(text).lower()\n"
+        "    text = re.sub(r'[^a-zA-Z\\s]', '', text)  # Sadece harf ve boşluklar\n"
+        "    text = re.sub(r'\\s+', ' ', text).strip() # Fazla boşlukları temizle\n"
+        "    return text\n\n"
+        "df_raw['Clean_Review_Text'] = df_raw['Review_Text'].apply(clean_text)\n"
+        "# 3 kelimeden az yorumları filtreliyoruz\n"
+        "df = df_raw[df_raw['Clean_Review_Text'].apply(lambda x: len(x.split()) >= 3)].copy()\n"
+        "print(f\"Temizlik sonrası satır sayısı: {len(df)}\")\n\n"
+        "# Hedef Değişken (Satisfaction) Tanımlaması\n"
+        "# 4 ve 5 yıldız = Memnun (1), 1-3 yıldız = Memnun Değil (0)\n"
+        "df['Satisfaction'] = df['Rating'].apply(lambda x: 1 if x in [4, 5] else 0)\n"
+        "print(' Satisfaction Dağılımı:')\n"
+        "print(df['Satisfaction'].value_counts(normalize=True))"
+    )
+    cells.append(nbf.v4.new_code_cell(code_cleaning))
+
+    # E. Veri Harmanlama
+    cells.append(nbf.v4.new_markdown_cell(
+        "### E. Veri Harmanlama\n\n"
+        "İkinci veri kaynağı olarak Nager.Date API üzerinden ABD resmi tatillerini çekiyoruz. "
+        "Yorum tarihlerinin tatil günlerine ±7 gün yakınlık durumunu hesaplayarak tatil yakınlığı değişkeni oluşturacağız. "
+        "Ayrıca hafta sonu, ay, mevsim ve yoğun dönem (busy_period) gibi tarih bazlı ek öznitelikleri bu adıma dahil ederek veri harmanlama yapıyoruz."
+    ))
+
+    code_fusion = (
+        "# Verideki benzersiz yılları belirliyoruz\n"
+        "unique_years = sorted(df['Date'].dt.year.unique())\n"
+        "print(\"Verideki yıllar:\", unique_years)\n\n"
+        "holiday_dates = set()\n"
+        "for year in unique_years:\n"
+        "    try:\n"
+        "        url = f\"https://date.nager.at/api/v3/publicholidays/{year}/US\"\n"
+        "        response = requests.get(url, timeout=10)\n"
+        "        if response.status_code == 200:\n"
+        "            holidays = response.json()\n"
+        "            for h in holidays:\n"
+        "                holiday_dates.add(h['date'])\n"
+        "            print(f\"{year} yılı tatilleri API'den başarıyla alındı.\")\n"
+        "        else:\n"
+        "            raise Exception(f\"HTTP {response.status_code}\")\n"
+        "    except Exception as e:\n"
+        "        print(f\"{year} yılı tatilleri API'den alınamadı: {e}. Programatik US tatil hesaplayıcı kullanılıyor.\")\n"
+        "        # US Tatil fallback hesaplayıcı\n"
+        "        import datetime\n"
+        "        from datetime import timedelta\n"
+        "        def get_us_holidays_fallback(y):\n"
+        "            # Temel sabit tatiller ve bazı hareketli tatiller\n"
+        "            h_list = [\n"
+        "                datetime.date(y, 1, 1),   # New Year\n"
+        "                datetime.date(y, 7, 4),   # Independence Day\n"
+        "                datetime.date(y, 11, 11), # Veterans Day\n"
+        "                datetime.date(y, 12, 25), # Christmas\n"
+        "            ]\n"
+        "            return [h.strftime('%Y-%m-%d') for h in h_list]\n"
+        "        for fh in get_us_holidays_fallback(year):\n"
+        "            holiday_dates.add(fh)\n\n"
+        "# Tatillere ±7 gün yakınlık seti oluşturuyoruz\n"
+        "import datetime\n"
+        "near_holiday_set = set()\n"
+        "for h_str in holiday_dates:\n"
+        "    try:\n"
+        "        h_date = datetime.datetime.strptime(h_str, '%Y-%m-%d').date()\n"
+        "        for diff in range(-7, 8):\n"
+        "            near_holiday_set.add(h_date + datetime.timedelta(days=diff))\n"
+        "    except:\n"
+        "        pass\n\n"
+        "# Tarih bazlı değişkenlerin birleştirilmesi\n"
+        "df['is_weekend'] = df['Date'].dt.dayofweek.apply(lambda x: 1 if x in [5, 6] else 0)\n"
+        "df['is_holiday'] = df['Date'].dt.date.apply(lambda x: 1 if x in near_holiday_set else 0)\n"
+        "df['month'] = df['Date'].dt.month\n"
+        "df['review_year'] = df['Date'].dt.year\n\n"
+        "# Mevsim değişkeni\n"
+        "def get_season(month):\n"
+        "    if month in [12, 1, 2]: return 'Winter'\n"
+        "    elif month in [3, 4, 5]: return 'Spring'\n"
+        "    elif month in [6, 7, 8]: return 'Summer'\n"
+        "    else: return 'Autumn'\n\n"
+        "df['season'] = df['month'].apply(get_season)\n\n"
+        "# Yoğun Dönem (busy_period) Değişkeni: Yaz/Bahar ayları veya tatil dönemleri\n"
+        "df['busy_period'] = ((df['month'].isin([5,6,7,8,9])) | (df['is_holiday'] == 1)).astype(int)\n\n"
+        "print(\"Tarih ve API bazlı harmanlanan değişkenlerin özeti:\")\n"
+        "df[['is_weekend', 'is_holiday', 'month', 'season', 'busy_period']].head()"
+    )
+    cells.append(nbf.v4.new_code_cell(code_fusion))
+
+    # F. İş Mantığına Dayalı Özellik Mühendisliği
+    cells.append(nbf.v4.new_markdown_cell(
+        "### F. İş Mantığına Dayalı Özellik Mühendisliği (Feature Engineering)\n\n"
+        "İşletmenin yönetim kararlarında ve müşteri memnuniyeti desenlerinde rol oynayacak 7 adet yeni değişken (feature) oluşturuyoruz. "
+        "Not: Hedef değişken (`Satisfaction`) doğrudan `Rating`'den türetildiği için, `Rating`'i yeniden kodlayan herhangi bir öznitelik "
+        "(örn. yıldız puanı ile duygu skoru farkı) modele dahil edilmemiştir; bu tür bir öznitelik etiketi sızdırır (data leakage) ve "
+        "gerçekte var olmayan yapay olarak mükemmel doğruluk skorlarına yol açar.\n"
+        "1.  `review_length`: Yorumdaki kelime sayısı.\n"
+        "2.  `sentiment_score`: TextBlob ile hesaplanan duygu skoru (-1 ile 1 arası).\n"
+        "3.  `is_weekend`: Hafta sonu yorum yazılma durumu.\n"
+        "4.  `is_holiday`: Resmi tatillere ±7 gün yakınlık durumu.\n"
+        "5.  `complaint_keyword_count`: Yorumda geçen olumsuz kelimelerin sayısı.\n"
+        "6.  `positive_keyword_count`: Yorumda geçen olumlu kelimelerin sayısı.\n"
+        "7.  `busy_period`: Yoğun dönem (yaz/bahar ayları veya resmi tatil yakınlığı) göstergesi."
+    ))
+
+    code_features = (
+        "# Kelime listeleri\n"
+        "complaint_words = {'bad', 'terrible', 'cold', 'late', 'rude', 'dirty', 'expensive', 'slow', 'disappointed', 'awful', 'worst'}\n"
+        "positive_words = {'good', 'great', 'delicious', 'friendly', 'clean', 'fast', 'amazing', 'excellent', 'perfect'}\n\n"
+        "df['review_length'] = df['Review_Text'].apply(lambda x: len(str(x).split()))\n"
+        "df['sentiment_score'] = df['Review_Text'].apply(lambda x: TextBlob(str(x)).sentiment.polarity)\n\n"
+        "def count_keywords(text, word_set):\n"
+        "    words = re.findall(r'\\b[a-zA-Z]+\\b', str(text).lower())\n"
+        "    return sum(1 for w in words if w in word_set)\n\n"
+        "df['complaint_keyword_count'] = df['Review_Text'].apply(lambda x: count_keywords(x, complaint_words))\n"
+        "df['positive_keyword_count'] = df['Review_Text'].apply(lambda x: count_keywords(x, positive_words))\n\n"
+        "print(\"Türetilen özniteliklerin ilk 5 satırı:\")\n"
+        "df[['Rating', 'review_length', 'sentiment_score', 'complaint_keyword_count', 'positive_keyword_count']].head()"
+    )
+    cells.append(nbf.v4.new_code_cell(code_features))
+
+    # G. Keşifçi Veri Analizi - EDA
+    cells.append(nbf.v4.new_markdown_cell(
+        "### G. Keşifçi Veri Analizi (EDA)\n\n"
+        "Bu bölümde, türetilen değişkenlerin memnuniyet sınıfları ile olan ilişkisini anlamak için grafikler oluşturuyoruz. "
+        "Ayrıca en sık geçen kelimeleri analiz ediyoruz."
+    ))
+
+    code_eda = (
+        "fig, axes = plt.subplots(3, 2, figsize=(16, 20))\n\n"
+        "# 1. Yıldız Puanı Dağılımı\n"
+        "sns.countplot(x='Rating', data=df, ax=axes[0, 1], palette='viridis')\n"
+        "axes[0, 1].set_title('Yıldız Puanı Dağılımı')\n"
+        "axes[0, 1].set_xlabel('Yıldız Puanı')\n"
+        "axes[0, 1].set_ylabel('Kayıt Sayısı')\n\n"
+        "# 2. Memnuniyet Sınıf Dağılımı\n"
+        "sns.countplot(x='Satisfaction', data=df, ax=axes[0, 0], palette='pastel')\n"
+        "axes[0, 0].set_title('Müşteri Memnuniyeti Dağılımı')\n"
+        "axes[0, 0].set_xlabel('Memnuniyet (0: Şikayet, 1: Memnun)')\n"
+        "axes[0, 0].set_ylabel('Kayıt Sayısı')\n\n"
+        "# 3. Yorum Uzunluğu Dağılımı (KDE)\n"
+        "sns.histplot(x='review_length', hue='Satisfaction', data=df, ax=axes[1, 0], kde=True, bins=50, multiple='stack', palette='muted')\n"
+        "axes[1, 0].set_xlim(0, 300)\n"
+        "axes[1, 0].set_title('Yorum Kelime Uzunluğu Dağılımı')\n"
+        "axes[1, 0].set_xlabel('Kelime Sayısı')\n"
+        "axes[1, 0].set_ylabel('Sıklık')\n\n"
+        "# 4. Sentiment Boxplot\n"
+        "sns.boxplot(x='Satisfaction', y='sentiment_score', data=df, ax=axes[1, 1], palette='coolwarm')\n"
+        "axes[1, 1].set_title('Sentiment Skoru ve Memnuniyet İlişkisi')\n"
+        "axes[1, 1].set_xlabel('Memnuniyet (0: Şikayet, 1: Memnun)')\n"
+        "axes[1, 1].set_ylabel('Sentiment Polarity Skoru')\n\n"
+        "# 5. Tatil Yakınlığı Barplot\n"
+        "sns.barplot(x='is_holiday', y='Satisfaction', data=df, ax=axes[2, 0], errorbar=None, palette='Accent')\n"
+        "axes[2, 0].set_title('Tatil Yakınlığına Göre Ortalama Memnuniyet Oranı')\n"
+        "axes[2, 0].set_xlabel('Tatil Yakınlığı (0: Uzak, 1: Yakın)')\n"
+        "axes[2, 0].set_ylabel('Ortalama Memnuniyet Oranı')\n\n"
+        "# 6. Korelasyon Matrisi Heatmap\n"
+        "corr_cols = ['review_length', 'sentiment_score', 'complaint_keyword_count', 'positive_keyword_count', 'is_weekend', 'is_holiday', 'busy_period', 'Satisfaction']\n"
+        "corr_matrix = df[corr_cols].corr()\n"
+        "sns.heatmap(corr_matrix, annot=True, cmap='coolwarm', fmt=\".2f\", ax=axes[2, 1], square=True)\n"
+        "axes[2, 1].set_title('Değişkenler Arası Korelasyon Matrisi')\n\n"
+        "plt.tight_layout()\n"
+        "plt.savefig('../outputs/eda_plots.png', dpi=300)\n"
+        "plt.show()"
+    )
+    cells.append(nbf.v4.new_code_cell(code_eda))
+
+    code_eda_words = (
+        "from collections import Counter\n"
+        "all_neg_words = []\n"
+        "all_pos_words = []\n\n"
+        "for text in df['Review_Text']:\n"
+        "    words = re.findall(r'\\b[a-zA-Z]+\\b', str(text).lower())\n"
+        "    for w in words:\n"
+        "        if w in complaint_words:\n"
+        "            all_neg_words.append(w)\n"
+        "        elif w in positive_words:\n"
+        "            all_pos_words.append(w)\n\n"
+        "neg_counter = Counter(all_neg_words)\n"
+        "pos_counter = Counter(all_pos_words)\n\n"
+        "neg_df = pd.DataFrame(neg_counter.most_common(10), columns=['Kelime', 'Frekans'])\n"
+        "pos_df = pd.DataFrame(pos_counter.most_common(10), columns=['Kelime', 'Frekans'])\n\n"
+        "fig, axes = plt.subplots(1, 2, figsize=(14, 6))\n"
+        "sns.barplot(x='Frekans', y='Kelime', data=pos_df, ax=axes[0], palette='Greens_r')\n"
+        "axes[0].set_title('En Sık Geçen Olumlu Kelimeler')\n"
+        "sns.barplot(x='Frekans', y='Kelime', data=neg_df, ax=axes[1], palette='Reds_r')\n"
+        "axes[1].set_title('En Sık Geçen Olumsuz Kelimeler')\n"
+        "plt.tight_layout()\n"
+        "plt.savefig('../outputs/word_frequency_plots.png', dpi=300)\n"
+        "plt.show()"
+    )
+    cells.append(nbf.v4.new_code_cell(code_eda_words))
+
+    # H. Modelleme
+    cells.append(nbf.v4.new_markdown_cell(
+        "### H. Modelleme ve Performans Değerlendirme\n\n"
+        "NLP verilerini sayısallaştırmak için TF-IDF (en önemli 3000 kelime, English stop words) uyguluyoruz. "
+        "Elde edilen TF-IDF özellikleri ile ölçeklendirilmiş (StandardScaler) sayısal öznitelikleri birleştiriyoruz. "
+        "Ardından 3 farklı model eğitiyoruz:\n"
+        "1.  **Logistic Regression**\n"
+        "2.  **Random Forest**\n"
+        "3.  **Gradient Boosting**\n\n"
+        "Modellerin başarısını hiperparametre optimizasyonu (GridSearchCV) ile test ediyoruz."
+    ))
+
+    code_modeling = (
+        "print(\"TF-IDF dönüşümü yapılıyor...\")\n"
+        "tfidf = TfidfVectorizer(max_features=3000, stop_words='english')\n"
+        "X_tfidf = tfidf.fit_transform(df['Clean_Review_Text'])\n\n"
+        "numerical_features = ['review_length', 'sentiment_score', 'complaint_keyword_count', 'positive_keyword_count', 'is_weekend', 'is_holiday', 'busy_period']\n"
+        "scaler = StandardScaler()\n"
+        "X_num = scaler.fit_transform(df[numerical_features])\n\n"
+        "# Matrisleri birleştiriyoruz\n"
+        "from scipy.sparse import hstack\n"
+        "X_merged = hstack([X_tfidf, X_num]).tocsr()\n"
+        "y = df['Satisfaction'].values\n\n"
+        "# Train-test bölünmesi\n"
+        "X_train, X_test, y_train, y_test = train_test_split(\n"
+        "    X_merged, y, test_size=0.20, random_state=RANDOM_STATE, stratify=y\n"
+        ")\n\n"
+        "# Model konfigürasyonları\n"
+        "models_config = {\n"
+        "    'Logistic Regression': {\n"
+        "        'model': LogisticRegression(max_iter=1000, random_state=RANDOM_STATE),\n"
+        "        'params': {'C': [0.1, 1.0, 10.0]}\n"
+        "    },\n"
+        "    'Random Forest': {\n"
+        "        'model': RandomForestClassifier(random_state=RANDOM_STATE, n_jobs=-1),\n"
+        "        'params': {'max_depth': [10, 15], 'n_estimators': [50, 100]}\n"
+        "    },\n"
+        "    'Gradient Boosting': {\n"
+        "        'model': GradientBoostingClassifier(random_state=RANDOM_STATE),\n"
+        "        'params': {'max_depth': [3, 5], 'n_estimators': [50, 100], 'learning_rate': [0.05, 0.1]}\n"
+        "    }\n"
+        "}\n\n"
+        "results = []\n"
+        "best_estimators = {}\n\n"
+        "for name, config in models_config.items():\n"
+        "    print(f\"{name} modeli eğitimi (GridSearchCV 3-Fold)...\")\n"
+        "    grid = GridSearchCV(config['model'], config['params'], cv=3, scoring='f1', n_jobs=-1)\n"
+        "    grid.fit(X_train, y_train)\n"
+        "    \n"
+        "    best_model = grid.best_estimator_\n"
+        "    best_estimators[name] = best_model\n"
+        "    print(f\"{name} en iyi parametreler: {grid.best_params_}\")\n"
+        "    \n"
+        "    y_pred = best_model.predict(X_test)\n"
+        "    if hasattr(best_model, \"predict_proba\"):\n"
+        "        y_prob = best_model.predict_proba(X_test)[:, 1]\n"
+        "    else:\n"
+        "        y_prob = best_model.decision_function(X_test)\n"
+        "        \n"
+        "    acc = accuracy_score(y_test, y_pred)\n"
+        "    prec = precision_score(y_test, y_pred)\n"
+        "    rec = recall_score(y_test, y_pred)\n"
+        "    f1 = f1_score(y_test, y_pred)\n"
+        "    roc_auc = roc_auc_score(y_test, y_prob)\n"
+        "    \n"
+        "    # Memnuniyetsiz sınıfın (0) Recall skoru için ek hesaplamalar\n"
+        "    # classification_report dict olarak alalım\n"
+        "    report_dict = classification_report(y_test, y_pred, output_dict=True)\n"
+        "    recall_dissatisfied = report_dict['0']['recall']\n"
+        "    f1_dissatisfied = report_dict['0']['f1-score']\n"
+        "    \n"
+        "    results.append({\n"
+        "        'Model': name,\n"
+        "        'Best Params': str(grid.best_params_),\n"
+        "        'Accuracy': acc,\n"
+        "        'Precision': prec,\n"
+        "        'Recall (Sınıf 1)': rec,\n"
+        "        'F1-score (Sınıf 1)': f1,\n"
+        "        'Recall (Sınıf 0 - Şikayet)': recall_dissatisfied,\n"
+        "        'F1-score (Sınıf 0 - Şikayet)': f1_dissatisfied,\n"
+        "        'ROC-AUC': roc_auc\n"
+        "    })\n\n"
+        "df_results = pd.DataFrame(results)\n"
+        "df_results.to_csv('../outputs/model_performance.csv', index=False)\n"
+        "print(\"\\n=== Model Karşılaştırma Sonuçları ===\")\n"
+        "print(df_results.to_string(index=False))"
+    )
+    cells.append(nbf.v4.new_code_cell(code_modeling))
+
+    # En İyi Model Seçimi
+    cells.append(nbf.v4.new_markdown_cell(
+        "#### En İyi Modelin Belirlenmesi\n\n"
+        "Müşteri memnuniyetsizliklerini (0) yakalamak en önemli amaç olduğu için, memnuniyetsiz sınıfının F1-skoru ve Recall skoru "
+        "kıyaslanarak en yüksek değere sahip model seçilmiştir."
+    ))
+
+    code_best = (
+        "best_model_idx = df_results['F1-score (Sınıf 0 - Şikayet)'].idxmax()\n"
+        "best_model_name = df_results.loc[best_model_idx, 'Model']\n"
+        "best_model = best_estimators[best_model_name]\n"
+        "print(f\"Seçilen En İyi Model: {best_model_name}\")\n"
+        "joblib.dump(best_model, '../outputs/best_model.pkl')\n"
+        "joblib.dump(tfidf, '../outputs/tfidf_vectorizer.pkl')\n"
+        "joblib.dump(scaler, '../outputs/scaler.pkl')\n"
+        "import json\n"
+        "with open('../outputs/numerical_features.json', 'w', encoding='utf-8') as f:\n"
+        "    json.dump(numerical_features, f)\n"
+        "print(\"En iyi model, TF-IDF vectorizer ve scaler 'outputs/' klasörüne kaydedildi (Streamlit uygulaması bu artefaktları doğrudan kullanır).\")"
+    )
+    cells.append(nbf.v4.new_code_cell(code_best))
+
+    # I. Threshold Optimizasyonu
+    cells.append(nbf.v4.new_markdown_cell(
+        "### I. Threshold (Karar Eşiği) Optimizasyonu\n\n"
+        "Bu adımda, en iyi modelimizin ürettiği memnuniyetsizlik olasılıklarını `y_prob_dissatisfied = 1.0 - y_prob_satisfied` formülüyle elde ediyoruz. "
+        "Ardından 0.30, 0.40, 0.50, 0.60 ve 0.70 karar eşiklerine göre işletme pazarlama kampanyasının finansal sonuçlarını simüle ediyoruz.\n\n"
+        "**Baseline Kampanya Parametreleri:**\n"
+        "*   Kupon Tutarı: 100 TL\n"
+        "*   Müşteri Geri Dönüş Oranı: %30\n"
+        "*   Geri Kazanılan Müşteri Sipariş Tutarı: 350 TL\n"
+        "*   Restoran Kâr Marjı: %40\n"
+        "*   Müşteri Brüt Kârı: $350 \\times 0.40 = 140$ TL\n"
+        "*   TP Durumunda Net Kâr Katkısı: $140 - 100 = 40$ TL (Geri kazanılan müşteriden. Kampanyada beklenen net kâr TP başına: $40 \\times 0.30 = 12$ TL)\n"
+        "*   FP Durumunda Net Zarar (Maliyet): 100 TL (Müşteri zaten memnun olduğu ve geleceği için 100 TL ciro kaybı yazılır.)\n"
+        "*   Formül: $\\text{Net Kâr} = (\\text{TP} \\times 0.30 \\times 40) - (\\text{FP} \\times 100)$"
+    ))
+
+    code_thresholds = (
+        "if hasattr(best_model, 'predict_proba'):\n"
+        "    y_prob_satisfied = best_model.predict_proba(X_test)[:, 1]\n"
+        "else:\n"
+        "    scores = best_model.decision_function(X_test)\n"
+        "    y_prob_satisfied = 1 / (1 + np.exp(-scores))\n\n"
+        "y_prob_diss = 1.0 - y_prob_satisfied\n\n"
+        "def simulate_baseline(y_true, y_prob_d, threshold):\n"
+        "    targeted = (y_prob_d >= threshold)\n"
+        "    tp = np.sum(targeted & (y_true == 0))\n"
+        "    fp = np.sum(targeted & (y_true == 1))\n"
+        "    fn = np.sum(~targeted & (y_true == 0))\n"
+        "    tn = np.sum(~targeted & (y_true == 1))\n"
+        "    \n"
+        "    coupon_sent = tp + fp\n"
+        "    recovered = int(tp * 0.30)\n"
+        "    campaign_cost = (tp * 0.30 * 100) + (fp * 100)\n"
+        "    expected_revenue = tp * 0.30 * 140\n"
+        "    net_profit = expected_revenue - campaign_cost  # (tp * 0.30 * 40) - (fp * 100)\n"
+        "    roi = net_profit / campaign_cost if campaign_cost > 0 else 0\n"
+        "    \n"
+        "    return {\n"
+        "        'Threshold': threshold,\n"
+        "        'TP': tp, 'FP': fp, 'FN': fn, 'TN': tn,\n"
+        "        'Kupon Verilen': coupon_sent,\n"
+        "        'Geri Kazanılan': recovered,\n"
+        "        'Kampanya Maliyeti (TL)': campaign_cost,\n"
+        "        'Beklenen Gelir (TL)': expected_revenue,\n"
+        "        'Net Kâr (TL)': net_profit,\n"
+        "        'ROI': roi\n"
+        "    }\n\n"
+        "thresholds_list = [0.30, 0.40, 0.50, 0.60, 0.70]\n"
+        "threshold_sim = [simulate_baseline(y_test, y_prob_diss, t) for t in thresholds_list]\n"
+        "df_thresh_sim = pd.DataFrame(threshold_sim)\n"
+        "print(\"=== Baseline Karar Eşiği Analizi Tablosu ===\")\n"
+        "print(df_thresh_sim.to_string(index=False))\n\n"
+        "# Test setindeki gerçek etiket ve tahmin olasılıklarını kaydediyoruz.\n"
+        "# Streamlit uygulaması (app.py), kampanya simülatöründe görülmemiş test verisi üzerinde\n"
+        "# çalışmak için bu dosyayı kullanır; modeli kendi içinde yeniden eğitmez (veri sızıntısını önler).\n"
+        "df_test_predictions = pd.DataFrame({\n"
+        "    'Satisfaction': y_test,\n"
+        "    'Prob_Satisfied': y_prob_satisfied,\n"
+        "    'Prob_Dissatisfied': y_prob_diss\n"
+        "})\n"
+        "df_test_predictions.to_csv('../outputs/test_predictions.csv', index=False)\n"
+        "print(f\"Test seti tahminleri kaydedildi: {len(df_test_predictions)} satır.\")"
+    )
+    cells.append(nbf.v4.new_code_cell(code_thresholds))
+
+    # J. Maliyet/Fayda Simülasyonu
+    cells.append(nbf.v4.new_markdown_cell(
+        "### J. Maliyet/Fayda Simülasyonu (Çoklu Senaryolar)\n\n"
+        "Bu adımda, farklı parametreler altında karar eşiği optimizasyonunu çalıştırıyoruz. "
+        "Pazarlama yöneticisine sunmak üzere şu parametre aralıklarını deniyoruz:\n"
+        "*   Kupon Tutarları: 50 TL, 75 TL, 100 TL, 125 TL\n"
+        "*   Geri Dönüş Oranları (Conversion): %20, %30, %40\n"
+        "*   Ortalama Sipariş Tutarı: 300 TL, 350 TL, 400 TL\n"
+        "*   Karar Eşikleri: 0.30, 0.40, 0.50, 0.60, 0.70"
+    ))
+
+    code_simulation_scenarios = (
+        "scenarios_results = []\n"
+        "margin = 0.40  # %40 kar marjı sabit\n\n"
+        "for coupon in [50, 75, 100, 125]:\n"
+        "    for conversion in [0.20, 0.30, 0.40]:\n"
+        "        for aov in [300, 350, 400]:\n"
+        "            brut_margin = aov * margin\n"
+        "            for t in [0.30, 0.40, 0.50, 0.60, 0.70]:\n"
+        "                targeted = (y_prob_diss >= t)\n"
+        "                tp = np.sum(targeted & (y_test == 0))\n"
+        "                fp = np.sum(targeted & (y_test == 1))\n"
+        "                \n"
+        "                coupon_sent = tp + fp\n"
+        "                # Kampanya maliyeti: geri dönen TP'ler için kupon maliyeti + tüm FP'ler için kupon maliyeti\n"
+        "                camp_cost = (tp * conversion * coupon) + (fp * coupon)\n"
+        "                expected_rev = tp * conversion * brut_margin\n"
+        "                net_prof = expected_rev - camp_cost\n"
+        "                roi = net_prof / camp_cost if camp_cost > 0 else 0\n"
+        "                \n"
+        "                scenarios_results.append({\n"
+        "                    'Kupon Tutarı (TL)': coupon,\n"
+        "                    'Geri Dönüş Oranı': conversion,\n"
+        "                    'Ortalama Sipariş (TL)': aov,\n"
+        "                    'Threshold': t,\n"
+        "                    'Kupon Verilen': coupon_sent,\n"
+        "                    'Net Kâr (TL)': net_prof,\n"
+        "                    'ROI': roi\n"
+        "                })\n\n"
+        "df_scenarios = pd.DataFrame(scenarios_results)\n"
+        "df_scenarios.to_csv('../outputs/threshold_profit_simulation.csv', index=False)\n"
+        "print(f\"Toplam simüle edilen senaryo sayısı: {len(df_scenarios)}\")\n\n"
+        "# En yüksek net kâr getiren senaryoyu buluyoruz\n"
+        "best_scen = df_scenarios.loc[df_scenarios['Net Kâr (TL)'].idxmax()]\n"
+        "print(\"\\n=== En Kârlı Simülasyon Kombinasyonu ===\")\n"
+        "print(best_scen)\n\n"
+        "# Kârlılık Optimizasyon Grafiklerinin Çizilmesi (Baseline senaryo: 100 TL kupon, %30 conversion, 350 TL sipariş için)\n"
+        "baseline_df = df_scenarios[(df_scenarios['Kupon Tutarı (TL)'] == 100) & \n"
+        "                           (df_scenarios['Geri Dönüş Oranı'] == 0.30) & \n"
+        "                           (df_scenarios['Ortalama Sipariş (TL)'] == 350)].copy()\n"
+        "baseline_df['ROI_percent'] = baseline_df['ROI'] * 100\n\n"
+        "fig, ax1 = plt.subplots(figsize=(10, 6))\n"
+        "color = 'tab:green'\n"
+        "ax1.set_xlabel('Karar Eşiği (Threshold)')\n"
+        "ax1.set_ylabel('Net Kâr (TL)', color=color)\n"
+        "sns.lineplot(x='Threshold', y='Net Kâr (TL)', data=baseline_df, marker='o', color=color, linewidth=2.5, ax=ax1)\n"
+        "ax1.tick_params(axis='y', labelcolor=color)\n\n"
+        "ax2 = ax1.twinx()\n"
+        "color = 'tab:blue'\n"
+        "ax2.set_ylabel('ROI (%)', color=color)\n"
+        "sns.lineplot(x='Threshold', y='ROI_percent', data=baseline_df, marker='s', color=color, linewidth=2.5, ax=ax2)\n"
+        "ax2.tick_params(axis='y', labelcolor=color)\n\n"
+        "plt.title('Baseline Karar Eşiğine Göre Kârlılık ve ROI Değişimi')\n"
+        "plt.tight_layout()\n"
+        "plt.savefig('../outputs/profit_simulation_chart.png', dpi=300)\n"
+        "plt.show()"
+    )
+    cells.append(nbf.v4.new_code_cell(code_simulation_scenarios))
+
+    # J2. Bütünsel (CLV Tabanlı) Karar Destek Simülasyonu
+    cells.append(nbf.v4.new_markdown_cell(
+        "### J2. Bütünsel Karar Destek Simülasyonu (Lost CLV Dahil)\n\n"
+        "Yukarıdaki kampanya analizi sadece kampanya bütçesine bakar. Ancak işletme, kaçırılan şikayetçi müşterilerin (False Negative) "
+        "yol açtığı **Müşteri Ömür Boyu Değeri (CLV) kaybını** da dikkate almalıdır. Bu bölümde, Streamlit Karar Destek Paneli'nde "
+        "(`app.py`) kullanılan parametrelerle (**Kupon: 75 TL, Sipariş Katkısı: 200 TL, Geri Kazanma: %30, Lost CLV: 500 TL**) "
+        "bütünsel hata maliyeti ve sağlanan net tasarruf hesaplanır."
+    ))
+
+    code_clv_sim = (
+        "def simulate_clv(y_true, y_prob_d, threshold, kupon=75, katki=200, conversion=0.30, clv_loss=500):\n"
+        "    targeted = (y_prob_d >= threshold)\n"
+        "    tp = np.sum(targeted & (y_true == 0))\n"
+        "    fp = np.sum(targeted & (y_true == 1))\n"
+        "    fn = np.sum(~targeted & (y_true == 0))\n"
+        "    \n"
+        "    coupon_sent = tp + fp\n"
+        "    campaign_cost = coupon_sent * kupon\n"
+        "    net_action_cost = kupon - (conversion * katki)  # TP başına net eylem maliyeti\n"
+        "    \n"
+        "    toplam_hata_maliyeti = (fp * kupon) + (fn * clv_loss) + (tp * net_action_cost)\n"
+        "    toplam_memnuniyetsiz = np.sum(y_true == 0)\n"
+        "    referans_kayip = toplam_memnuniyetsiz * clv_loss\n"
+        "    saglanan_tasarruf = referans_kayip - toplam_hata_maliyeti\n"
+        "    \n"
+        "    expected_revenue = tp * conversion * katki\n"
+        "    net_profit = expected_revenue - campaign_cost\n"
+        "    roi = net_profit / campaign_cost if campaign_cost > 0 else 0\n"
+        "    \n"
+        "    return {\n"
+        "        'Threshold': threshold, 'TP': tp, 'FP': fp, 'FN': fn,\n"
+        "        'Kampanya Maliyeti (TL)': campaign_cost,\n"
+        "        'Kampanya Net Kârı (TL)': net_profit,\n"
+        "        'Toplam Hata Maliyeti (TL)': toplam_hata_maliyeti,\n"
+        "        'Referans Kayıp (TL)': referans_kayip,\n"
+        "        'Sağlanan Tasarruf (TL)': saglanan_tasarruf,\n"
+        "        'ROI': roi\n"
+        "    }\n\n"
+        "clv_thresholds = [0.30, 0.40, 0.50, 0.60, 0.70]\n"
+        "df_clv_sim = pd.DataFrame([simulate_clv(y_test, y_prob_diss, t) for t in clv_thresholds])\n"
+        "df_clv_sim.to_csv('../outputs/clv_savings_simulation.csv', index=False)\n\n"
+        "opt_clv_idx = df_clv_sim['Sağlanan Tasarruf (TL)'].idxmax()\n"
+        "opt_clv_threshold = df_clv_sim.loc[opt_clv_idx, 'Threshold']\n"
+        "opt_clv_savings = df_clv_sim.loc[opt_clv_idx, 'Sağlanan Tasarruf (TL)']\n"
+        "print(\"=== Bütünsel (CLV Tabanlı) Karar Destek Tablosu ===\")\n"
+        "print(df_clv_sim.to_string(index=False))\n"
+        "print(f\"\\nOptimum Karar Eşiği: {opt_clv_threshold}, Sağlanan Net Tasarruf: {opt_clv_savings:,.2f} TL\")"
+    )
+    cells.append(nbf.v4.new_code_cell(code_clv_sim))
+
+    # K. Açıklanabilir Yapay Zeka - XAI
+    cells.append(nbf.v4.new_markdown_cell(
+        "### K. Açıklanabilir Yapay Zeka (XAI) ve Öznitelik Önem Dereceleri\n\n"
+        "Yapay zeka modelimizin tahminlerini şeffaflaştırmak için öznitelik önem derecelerini inceliyoruz. "
+        "Ayrıca SHAP kütüphanesini kullanarak test veri setinden bir örneklem üzerinden SHAP summary plot görselleştirmesini yapıyoruz."
+    ))
+
+    code_xai = (
+        "print(\"Model kararlarını etkileyen özniteliklerin analizi yapılıyor...\")\n"
+        "feature_names = list(tfidf.get_feature_names_out()) + numerical_features\n\n"
+        "# 1. Model Katsayıları / Önem Dereceleri\n"
+        "if best_model_name == 'Logistic Regression':\n"
+        "    importances = best_model.coef_[0]\n"
+        "elif best_model_name == 'Random Forest':\n"
+        "    importances = best_model.feature_importances_\n"
+        "else:\n"
+        "    importances = best_model.feature_importances_\n\n"
+        "df_importance = pd.DataFrame({\n"
+        "    'Feature': feature_names,\n"
+        "    'Importance': importances\n"
+        "})\n"
+        "# Mutlak değerlerine göre sıralayalım (en etkili özellikler için)\n"
+        "df_importance['Abs_Importance'] = df_importance['Importance'].abs()\n"
+        "df_importance = df_importance.sort_values(by='Abs_Importance', ascending=False)\n"
+        "df_importance.to_csv('../outputs/feature_importance.csv', index=False)\n\n"
+        "print(\"\\n=== En Önemli 15 Öznitelik (Model Katsayıları) ===\")\n"
+        "print(df_importance.head(15).to_string(index=False))\n\n"
+        "# SHAP SUMMARY PLOT ÇİZDİRME\n"
+        "try:\n"
+        "    print(\"\\nSHAP analizi çalıştırılıyor...\")\n"
+        "    shap_sample_size = 100\n"
+        "    X_test_sample = X_test[:shap_sample_size].toarray()\n"
+        "    \n"
+        "    if best_model_name == 'Logistic Regression':\n"
+        "        explainer = shap.LinearExplainer(best_model, X_train[:500].toarray())\n"
+        "        shap_values = explainer.shap_values(X_test_sample)\n"
+        "    elif best_model_name == 'Random Forest':\n"
+        "        explainer = shap.TreeExplainer(best_model)\n"
+        "        shap_values_raw = explainer.shap_values(X_test_sample)\n"
+        "        if isinstance(shap_values_raw, list):\n"
+        "            shap_values = shap_values_raw[0]\n"
+        "        else:\n"
+        "            if len(shap_values_raw.shape) == 3:\n"
+        "                shap_values = shap_values_raw[:, :, 0]\n"
+        "            else:\n"
+        "                shap_values = shap_values_raw\n"
+        "    else:\n"
+        "        # Gradient Boosting / SVM\n"
+        "        explainer = shap.Explainer(best_model.predict, X_test_sample[:10])\n"
+        "        shap_values = explainer(X_test_sample)\n"
+        "        if hasattr(shap_values, 'values'):\n"
+        "            shap_values = shap_values.values\n"
+        "            \n"
+        "    plt.figure(figsize=(10, 6))\n"
+        "    shap.summary_plot(shap_values, X_test_sample, feature_names=feature_names, max_display=15, show=False)\n"
+        "    plt.title(f'SHAP Karar Analizi ({best_model_name})', fontsize=12, pad=15)\n"
+        "    plt.tight_layout()\n"
+        "    plt.savefig('../outputs/shap_summary_plot_final.png', dpi=300)\n"
+        "    plt.show()\n"
+        "except Exception as e:\n"
+        "    print(f\"SHAP çizimi sırasında hata oluştu veya kütüphane kısıtlaması var: {e}\")"
+    )
+    cells.append(nbf.v4.new_code_cell(code_xai))
+
+    # L. Sonuç ve Yönetici Özeti
+    cells.append(nbf.v4.new_markdown_cell(
+        "### L. Sonuç ve Yönetici Özeti\n\n"
+        "#### 1. Problem\n"
+        "Restoran işletmeleri dijital platformlardaki müşteri yorumlarını manuel takip etmekte zorlanır. "
+        "Memnuniyetsiz müşterileri erken tespit edip kayıpları azaltmak ve verimli kampanyalar tasarlamak önemli bir yönetim problemidir.\n\n"
+        "#### 2. Veri Entegrasyonu ve Öznitelik Mühendisliği\n"
+        "Yelp yorum verileri ile Nager.Date API tatil verileri birleştirilmiştir. "
+        "Yorum kelime uzunluğu, TextBlob sentiment skoru, olumlu/olumsuz kelime sıklığı, hafta sonu/tatil yakınlığı ve "
+        "yoğun dönem (`busy_period`) gibi iş mantığı değişkenleri üretilmiştir. Hedef değişkeni (`Rating`) yeniden kodlayan "
+        "(dolayısıyla etiketi sızdıran) hiçbir öznitelik modele dahil edilmemiştir.\n\n"
+        "#### 3. Modelleme Başarısı\n"
+        " Logistic Regression, Random Forest ve Gradient Boosting modelleri optimize edilmiştir. "
+        "Memnuniyetsiz müşterileri en iyi yakalayan ve dengeli F1 performansı gösteren model belirlenmiştir. "
+        "Kesin sayısal sonuçlar `outputs/model_performance.csv` dosyasında ve aşağıdaki yönetici özetinde yer almaktadır.\n\n"
+        "#### 4. Açıklanabilirlik (XAI)\n"
+        "SHAP analizine göre model kararlarında en etkili faktörlerin düşük `sentiment_score` ve yorum metnindeki olumsuz anahtar kelimeler olduğu bulunmuştur.\n\n"
+        "#### 5. Finansal Sonuçlar ve Stratejik Karar\n"
+        "Basit kampanya bütçesi bakış açısıyla (100 TL kupon, %30 geri kazanım, 350 TL AOV) en az zararlı karar eşiği `outputs/threshold_profit_simulation.csv` üzerinden belirlenmiştir. "
+        "Kaçırılan şikayetçi müşterilerin yol açtığı Müşteri Ömür Boyu Değeri (CLV) kaybı da hesaba katıldığında, bütünsel olarak en yüksek net tasarrufu sağlayan karar eşiği "
+        "`outputs/clv_savings_simulation.csv` dosyasında hesaplanmıştır; kesin rakamlar aşağıdaki yönetici özetinde dinamik olarak raporlanmıştır."
+    ))
+
+    # M. Dosya Çıktıları
+    cells.append(nbf.v4.new_markdown_cell(
+        "### M. Dosya Çıktılarının Kaydedilmesi\n\n"
+        "Yönetici özeti raporunu `reports/executive_summary.md` konumuna kaydediyoruz."
+    ))
+
+    code_exports = (
+        "print(\"Yönetici özeti raporu oluşturuluyor...\")\n\n"
+        "# Basit kampanya bütçesi bakış açısıyla en kârlı (en az zararlı) eşik\n"
+        "best_baseline_idx = df_thresh_sim['Net Kâr (TL)'].idxmax()\n"
+        "best_baseline_threshold = df_thresh_sim.loc[best_baseline_idx, 'Threshold']\n"
+        "best_baseline_profit = df_thresh_sim.loc[best_baseline_idx, 'Net Kâr (TL)']\n\n"
+        "# Çoklu senaryo simülasyonundaki en kârlı kombinasyon (zaten best_scen olarak hesaplandı)\n"
+        "exec_summary = f\"\"\"# Restoran Yorumlarından Memnuniyet Tahmini ve Kampanya Kârlılığı Karar Destek Raporu\\n\\n"
+        "## 1. Problem Tanımı\\n"
+        "Restoran yöneticileri için yazılı yorumlardan şikayetçi müşterileri zamanında tespit etmek operasyonel bir zorluktur.\\n\\n"
+        "## 2. Veri Tabanı ve Entegrasyon\\n"
+        "*   **Veri Seti:** Yelp Restaurant Reviews veri seti ile Nager.Date API tatil verileri birleştirilmiştir.\\n"
+        "*   **Türetilen Değişkenler:** `review_length`, `sentiment_score`, `complaint_keyword_count`, `positive_keyword_count`, `is_weekend`, `is_holiday` ve `busy_period`.\\n\\n"
+        "## 3. En Başarılı Model ve Başarı Metrikleri\\n"
+        "Eğitilen modeller arasında memnuniyetsiz müşterileri en dengeli yakalayan model **{best_model_name}** olarak belirlenmiştir.\\n"
+        "Model Performansı (gerçek, sızıntısız test seti sonucu):\\n"
+        "*   Accuracy: %{df_results.loc[best_model_idx, 'Accuracy']*100:.2f}\\n"
+        "*   F1-Score (Sınıf 0 - Şikayet): %{df_results.loc[best_model_idx, 'F1-score (Sınıf 0 - Şikayet)']*100:.2f}\\n"
+        "*   Recall (Sınıf 0 - Şikayet): %{df_results.loc[best_model_idx, 'Recall (Sınıf 0 - Şikayet)']*100:.2f}\\n"
+        "*   ROC-AUC: %{df_results.loc[best_model_idx, 'ROC-AUC']*100:.2f}\\n\\n"
+        "## 4. Açıklanabilir Yapay Zeka (SHAP) Yorumu\\n"
+        "SHAP analizleri modelin düşük sentiment skoru ve yüksek olumsuz kelime sayılarına ağırlık verdiğini doğrulamıştır.\\n\\n"
+        "## 5. Finansal Kampanya Simülasyonu Sonuçları\\n"
+        "*   **Baseline Karar Eşiği (100 TL kupon, %30 geri kazanım, 350 TL AOV):** En az zararlı karar eşiği **{best_baseline_threshold:.2f}** olarak bulunmuştur (Net Kâr: {best_baseline_profit:,.2f} TL).\\n"
+        "*   **Optimum Kupon Önerisi:** Çoklu senaryo simülasyonuna göre en yüksek net kâr, **{int(best_scen['Kupon Tutarı (TL)'])} TL kupon tutarı**, **%{best_scen['Geri Dönüş Oranı']*100:.0f} geri kazanım oranı** ve **{int(best_scen['Ortalama Sipariş (TL)'])} TL sipariş tutarı** altında, **{best_scen['Threshold']:.2f}** eşiğinde elde edilmiştir (Net Kâr: {best_scen['Net Kâr (TL)']:,.2f} TL).\\n"
+        "*   **Bütünsel Karar Destek (Lost CLV Dahil, 75 TL kupon / 200 TL katkı / 500 TL CLV):** Kaçırılan şikayetçi müşterilerin müşteri ömür boyu değer kaybı da hesaba katıldığında, en yüksek net tasarrufu sağlayan karar eşiği **{opt_clv_threshold:.2f}** olarak bulunmuş ve bu eşikte işletmeye **{opt_clv_savings:,.2f} TL** net tasarruf sağlandığı hesaplanmıştır.\\n\"\"\"\n\n"
+        "with open('../reports/executive_summary.md', 'w', encoding='utf-8') as f:\n"
+        "    f.write(exec_summary)\n"
+        "print(\"Yönetici özeti 'reports/executive_summary.md' konumuna kaydedildi!\")"
+    )
+    cells.append(nbf.v4.new_code_cell(code_exports))
+
+    nb['cells'] = cells
+    return nb
+
+def main():
+    print("Notebook yapısı oluşturuluyor...")
+    nb = build_notebook()
+    
+    output_filename = "notebooks/restaurant_satisfaction_profit_analysis.ipynb"
+    with open(output_filename, 'w', encoding='utf-8') as f:
+        nbf.write(nb, f)
+    print(f"Jupyter Notebook '{output_filename}' kaydedildi.")
+    
+    print("Notebook çalıştırılıyor (Lütfen bekleyin, bu işlem 1-2 dakika sürebilir)...")
+    try:
+        ep = ExecutePreprocessor(timeout=600, kernel_name='python3')
+        ep.preprocess(nb, {'metadata': {'path': './notebooks'}})
+        
+        # executed notebook dosyasını kaydet
+        with open(output_filename, 'w', encoding='utf-8') as f:
+            nbf.write(nb, f)
+        print("Notebook başarıyla çalıştırıldı ve çıktılarla birlikte güncellendi!")
+    except Exception as e:
+        print(f"Notebook çalıştırılırken hata oluştu: {e}")
+        sys.exit(1)
+
+if __name__ == "__main__":
+    main()

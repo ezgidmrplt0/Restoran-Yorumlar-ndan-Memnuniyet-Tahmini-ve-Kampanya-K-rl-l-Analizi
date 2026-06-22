@@ -1,0 +1,17 @@
+streamlit
+pandas
+numpy
+matplotlib
+seaborn
+textblob
+scikit-learn
+scipy
+requests
+shap
+kagglehub
+nbformat
+nbconvert
+ipykernel
+joblib
+fpdf2
+Pillow
