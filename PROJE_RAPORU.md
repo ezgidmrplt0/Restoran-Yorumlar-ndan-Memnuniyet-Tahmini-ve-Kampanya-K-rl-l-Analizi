@@ -92,3 +92,5 @@ Model olasılığına (P) göre müşteriler 4 segmente ayrılır:
 1. **Hedefli kampanya:** Rastgele indirim yerine modelin belirlediği şikayetçi müşteriler hedeflenmeli; eşik seçimi işletmenin önceliğine (bütçe disiplini vs. müşteri kaybını önleme) bağlıdır (bkz. Bölüm 4).
 2. **Kampanya parametreleri revize edilmeli:** Kupon tutarı 100 TL'den 50 TL'ye düşürülmeli; hizmet kalitesi artırılarak geri dönüş oranı %30'dan %40'a yükseltilmeli; ortalama sipariş tutarı 400 TL'ye çıkarılmalıdır — bu üçü birlikte uygulandığında kampanya kendi bütçesi içinde de kârlı hale gelir.
 3. **Canlı karar desteği:** `app.py` Streamlit paneli, notebook'un ürettiği gerçek model dosyalarını (`best_model.pkl`, `tfidf_vectorizer.pkl`, `scaler.pkl`) yeniden eğitim yapmadan doğrudan kullanır; kampanya simülatörü sekmesi modelin hiç görmediği gerçek test seti (`test_predictions.csv`) üzerinde çalışarak veri sızıntısını önler.
+
+**Proje deposu (kod, notebook, çıktılar ve canlı uygulama dahil):** [github.com/ezgidmrplt0/...-Analizi](https://github.com/ezgidmrplt0/Restoran-Yorumlar-ndan-Memnuniyet-Tahmini-ve-Kampanya-K-rl-l-Analizi)
