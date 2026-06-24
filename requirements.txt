@@ -12,6 +12,7 @@ kagglehub
 nbformat
 nbconvert
 ipykernel
+ipywidgets
 joblib
 fpdf2
 Pillow
