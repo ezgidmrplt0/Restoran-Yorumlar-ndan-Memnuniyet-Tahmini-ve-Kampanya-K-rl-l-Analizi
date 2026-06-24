@@ -93,4 +93,8 @@ Model olasılığına (P) göre müşteriler 4 segmente ayrılır:
 2. **Kampanya parametreleri revize edilmeli:** Kupon tutarı 100 TL'den 50 TL'ye düşürülmeli; hizmet kalitesi artırılarak geri dönüş oranı %30'dan %40'a yükseltilmeli; ortalama sipariş tutarı 400 TL'ye çıkarılmalıdır — bu üçü birlikte uygulandığında kampanya kendi bütçesi içinde de kârlı hale gelir.
 3. **Canlı karar desteği:** `app.py` Streamlit paneli, notebook'un ürettiği gerçek model dosyalarını (`best_model.pkl`, `tfidf_vectorizer.pkl`, `scaler.pkl`) yeniden eğitim yapmadan doğrudan kullanır; kampanya simülatörü sekmesi modelin hiç görmediği gerçek test seti (`test_predictions.csv`) üzerinde çalışarak veri sızıntısını önler.
 
+![Streamlit Karar Destek Paneli](outputs/app_screenshots_collage.png)
+
+*Şekil 5: Canlı Streamlit panelinden dört sayfa görünümü (saat yönünde: Genel Bakış, Model & XAI, Finansal Etki, Kâr Simülatörü). Panelin tamamına ve daha büyük ekran görüntülerine GitHub deposundaki README üzerinden erişilebilir.*
+
 **Proje deposu (kod, notebook, çıktılar ve canlı uygulama dahil):** [github.com/ezgidmrplt0/...-Analizi](https://github.com/ezgidmrplt0/Restoran-Yorumlar-ndan-Memnuniyet-Tahmini-ve-Kampanya-K-rl-l-Analizi)

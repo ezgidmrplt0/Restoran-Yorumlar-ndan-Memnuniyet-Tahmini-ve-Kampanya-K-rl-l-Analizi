@@ -11,6 +11,26 @@ Sadece teknik doğrulukla yetinilmeyip, tahmin sonuçları **Maliyet/Fayda Simü
 
 ---
 
+## 🖥️ Streamlit Karar Destek Paneli — Ekran Görüntüleri
+
+Panel, koyu lacivert + altın vurgulu kurumsal bir tema ile 6 sayfalık üst gezinme çubuğu üzerinden çalışır. Her sayfa, notebook'tan üretilen gerçek model/çıktı dosyalarını canlı olarak okur (yeniden eğitim yapılmaz).
+
+| Genel Bakış | Veri & Yöntem |
+| :---: | :---: |
+| ![Genel Bakış](screenshots/01_genel_bakis.png) | ![Veri & Yöntem](screenshots/02_veri_yontem.png) |
+
+| Model & XAI | Finansal Etki |
+| :---: | :---: |
+| ![Model & XAI](screenshots/03_model_xai.png) | ![Finansal Etki](screenshots/04_finansal_etki.png) |
+
+| AI Tahmin (Canlı Demo) | Kâr Simülatörü (İnteraktif) |
+| :---: | :---: |
+| ![AI Tahmin](screenshots/05_ai_tahmin.png) | ![Kâr Simülatörü](screenshots/06_kar_simulatoru.png) |
+
+Paneli kendi bilgisayarınızda çalıştırmak için aşağıdaki [Kurulum ve Çalıştırma Adımları](#-kurulum-ve-çalıştırma-adımları) bölümüne bakabilirsiniz.
+
+---
+
 ## 📚 Veri Kaynakları (Veri Harmanlama)
 Proje, ödev gereksinimi doğrultusunda **iki farklı veri kaynağını** tarih bazlı olarak birleştirir; tek bir hazır CSV kullanılmamıştır:
 1. **Yelp Restaurant Reviews** (Kaggle) — [kaggle.com/datasets/farukalam/yelp-restaurant-reviews](https://www.kaggle.com/datasets/farukalam/yelp-restaurant-reviews): notebook çalıştırıldığında veri seti `kagglehub` kütüphanesiyle **doğrudan Kaggle'dan indirilir** (19.896 yorum, orijinal ham hali). İndirilen dosya `data/yelp_reviews_raw.csv` olarak diske kaydedilir. Sadece ham `Review_Text`, `Rating`, `Date` sütunları kullanılır; tüm öznitelikler bu ham veriden yeniden türetilir. İnternet/Kaggle erişimi yoksa, bu dosyanın depodaki önceden indirilmiş nüshası otomatik olarak devreye girer.
@@ -46,6 +66,8 @@ PythonFinalProjesi/
 │
 ├── reports/
 │   └── executive_summary.md          # Yönetim Bilişim Sistemleri (YBS) Yönetici Raporu
+│
+├── screenshots/                      # Streamlit panelinin ekran görüntüleri (bu README'de kullanılır)
 │
 ├── app.py                            # Streamlit Karar Destek Paneli
 ├── requirements.txt                  # Gerekli Python kütüphaneleri listesi
